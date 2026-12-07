@@ -1,0 +1,10 @@
+{
+  "plugin": "host",
+  "title": "This machine",
+  "_doc": "The host plugin's cards (nina-live docs/design/plugin-cards.md): its module web/host-card.js defines nina-host-card, on her Home page (one line: the machine's temperature and its limit, a warning style at or over it) and on her Settings (settings: true: the limit, the period, the sensor, and the sensors it sees). The card calls the plugin's module through her panel (plugin_call) and hears its host_state events.",
+  "modules": ["host-card.js"],
+  "home": [["nina-host-card", {}]],
+  "pages": [],
+  "settings": [["nina-host-card", {"settings": true}]],
+  "tools": {"host_temperature": "home"}
+}

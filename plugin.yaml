@@ -1,0 +1,28 @@
+# nina-host-plugin: the temperature of the machine Nina runs on (a Raspberry Pi 4 in an office, a PC), told to her world
+# so that her rules can warn the people around when it overheats. It measures and says the reading and the limit the
+# person set; whether to warn is her rules' decision, never the plugin's. A module in her process; its cards on her
+# Settings (the limit, the period, the sensor) and on her Home page (one line).
+name: host
+kind: endpoints                 # no Metis domain of its own: its readings are home events in her world, its tool her tasks'
+version: 0.1.0
+line: "this machine's temperature: how warm the computer Nina runs on is, against a limit you set (75 °C by default)"
+module:                         # a WASM module in Nina's own process, on her contract (nina-live wasmplug/ABI.md): her
+  wasm: nina-host.wasm          # host facility (the machine's thermal sensors), JSON, settings and log; its release
+                                # carries nina-host.wasm
+  mcp: true                     # Nina serves MCP for it from these tools
+  home: true                    # one of her home's providers (nina-live app/homes.go), so that its readings are hers
+                                # (home_event, kind machine); it brings no device to her home's map
+  tools:
+    - name: nina_home_discover
+      description: "Nina's own: its devices for her home's map (none: a machine is not a room's thermometer)"
+      input_schema: {type: object, properties: {prev: {type: string}, overrides: {type: string}}}
+    - name: nina_home_wire
+      description: "Nina's own: what it brings when it is her home's only provider (nothing but its readings)"
+      input_schema: {type: object, properties: {map: {type: string}, map_path: {type: string}}}
+    - name: nina_home_do
+      description: "Nina's own: a rule's command to one of its devices (it has none: always refused)"
+      input_schema: {type: object, properties: {kind: {type: string}, role: {type: string}, op: {type: string}, entity: {type: string}}}
+    - name: host_temperature
+      description: "How warm the machine Nina runs on is now (its warmest sensor, or the one the person chose, in °C), the limit the person set for it, and how far under or over it; its other sensors too. Read only."
+      input_schema: {type: object, properties: {}}
+web: web/cards.json             # nina-host-card: Settings (settings: true) and Home
