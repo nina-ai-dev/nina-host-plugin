@@ -12,6 +12,7 @@ module:                         # a WASM module in Nina's own process, on her co
   mcp: true                     # Nina serves MCP for it from these tools
   home: true                    # one of her home's providers (nina-live app/homes.go), so that its readings are hers
                                 # (home_event, kind machine); it brings no device to her home's map
+  readings: true                # readings only: ordered after the providers with a map, never the map's owner
   tools:
     - name: nina_home_discover
       description: "Nina's own: its devices for her home's map (none: a machine is not a room's thermometer)"
