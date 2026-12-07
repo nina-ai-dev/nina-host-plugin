@@ -1,11 +1,7 @@
 package plugin
 
 import (
-	"crypto/hmac"
-	"crypto/rand"
-	"crypto/sha256"
 	"encoding/base64"
-	"encoding/hex"
 	"errors"
 	"strconv"
 	"strings"
@@ -115,9 +111,8 @@ func Code(key []byte, place string, at time.Time) [8]byte {
 }
 
 func code(key []byte, place string, window int64) (c [8]byte) {
-	m := hmac.New(sha256.New, key)
-	m.Write([]byte("nina-near:1:" + place + ":" + strconv.FormatInt(window, 10)))
-	copy(c[:], m.Sum(nil))
+	sum := hmacSHA256(key, []byte("nina-near:1:"+place+":"+strconv.FormatInt(window, 10)))
+	copy(c[:], sum[:])
 	return c
 }
 
@@ -169,7 +164,7 @@ func (p *Plugin) nearTick(now time.Time) {
 		if len(c) < 16 {
 			continue
 		}
-		if _, err := hex.Decode(heard[:], c[:16]); err != nil {
+		if !unhex(heard[:], c[:16]) {
 			continue
 		}
 		for j := range n.np {
@@ -192,7 +187,7 @@ func (p *Plugin) nearTick(now time.Time) {
 
 func (n *nearState) matches(phone int, heard [8]byte) bool {
 	for j := range 3 {
-		if hmac.Equal(n.codes[phone][j][:], heard[:]) {
+		if equal8(n.codes[phone][j], heard) {
 			return true
 		}
 	}
@@ -215,7 +210,7 @@ func (p *Plugin) Pair(name string) (string, error) {
 		return "", errors.New("8 phones are paired already: remove one first")
 	}
 	var key [16]byte
-	if _, err := rand.Read(key[:]); err != nil {
+	if err := randomKey(key[:]); err != nil {
 		return "", errors.New("no random key: " + err.Error())
 	}
 	n.phones[n.np] = Phone{Name: name, key: key}
@@ -345,4 +340,32 @@ func (p *Plugin) pairingEvent() {
 	if err := p.H.Tell("plugin_event", append(b, "}}"...)); err != nil {
 		p.H.Log("her screens did not take the pairing: " + err.Error())
 	}
+}
+
+// unhex reads 2*len(dst) hex digits into dst. encoding/hex is not used: it brings fmt into the module (CI's check).
+func unhex(dst, src []byte) bool {
+	if len(src) < 2*len(dst) {
+		return false
+	}
+	for i := range dst {
+		hi, ok1 := nibble(src[2*i])
+		lo, ok2 := nibble(src[2*i+1])
+		if !ok1 || !ok2 {
+			return false
+		}
+		dst[i] = hi<<4 | lo
+	}
+	return true
+}
+
+func nibble(c byte) (byte, bool) {
+	switch {
+	case c >= '0' && c <= '9':
+		return c - '0', true
+	case c >= 'a' && c <= 'f':
+		return c - 'a' + 10, true
+	case c >= 'A' && c <= 'F':
+		return c - 'A' + 10, true
+	}
+	return 0, false
 }
