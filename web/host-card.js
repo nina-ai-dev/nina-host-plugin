@@ -20,6 +20,7 @@ class NinaHostCard extends Base {
       ha-card.over .title { color: #f0a08a; } ha-card.over .sub b { color: #f0a08a; }
       .row input { width: 90px; flex: none; } .row select { flex: 1; } .row .u { opacity: .75; }
       .phone .n { flex: 1; } .pairing { display: flex; flex-direction: column; align-items: center; gap: 6px; margin: 6px 0; }
+      .pairing[hidden] { display: none; }
       .pairing img { width: 220px; height: 220px; image-rendering: pixelated; background: #fff; padding: 8px; border-radius: 8px; }
       .pairing .ptext { word-break: break-all; font-size: .8em; opacity: .8; }
       .msg { min-height: 1.2em; } .err { color: #f0a08a; } h4 { margin: 10px 0 2px; font-weight: 600; font-size: .95em; }`;
