@@ -13,6 +13,11 @@ type Host interface {
 	// Machine: a question about the machine she runs on (host facility): "temperature" →
 	// {"celsius": the warmest, "zones": [{"name", "celsius"}]}; refused (an error, her reason) where it shows none.
 	Machine(query string, out []byte) (int, error)
+	// Near: the paired phones' advertisements the machine heard (near facility): {"sightings": [{"code", "rssi",
+	// "age"}], "error": why it does not scan}; nothing of anybody else's.
+	Near(out []byte) (int, error)
+	// QR: a QR code of text, as a PNG data URL (qr facility).
+	QR(text string, out []byte) (int, error)
 	Tell(action string, arg []byte) error
 	ConfigGet(out []byte) (int, error)
 	ConfigSet(b []byte) error
@@ -26,6 +31,8 @@ var (
 	valueBuf  [1 << 10]byte
 	tellBuf   [8 << 10]byte
 	cfgBuf    [1 << 10]byte
+	pairBuf   [12 << 10]byte // a pairing told once: its QR code and text
+	qrBuf     [10 << 10]byte // its QR code, a PNG data URL
 )
 
 // value is the value at path in doc (nil when missing): a view of valueBuf, valid until the next value.

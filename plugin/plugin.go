@@ -58,6 +58,8 @@ type Plugin struct {
 	told    string    // her world's last refusal of a reading, logged once
 	screens string    // her screens' last refusal, logged once
 	missing string    // the person's zone not seen, logged once
+
+	near nearState // the owner's phone near (near.go)
 }
 
 // zone paths in the facility's answer, made once
@@ -73,11 +75,13 @@ func init() {
 // Start reads its settings (none: the defaults); its first reading at its first tick.
 func (p *Plugin) Start() error {
 	p.limit, p.every, p.zone, p.pick = DefaultLimit, DefaultEvery*time.Second, "", -1
+	p.startNear(nil)
 	n, err := p.H.ConfigGet(cfgBuf[:])
 	if err != nil || n == 0 {
 		return err
 	}
 	b := cfgBuf[:n]
+	p.startNear(b)
 	if v, ok := number(p.H, b, "limit"); ok && v >= MinLimit && v <= MaxLimit {
 		p.limit = v
 	}
@@ -107,11 +111,13 @@ func (p *Plugin) save() error {
 	b := plain(append(cfgBuf[:0], `{"limit":`...), p.limit)
 	b = strconv.AppendInt(append(b, `,"every":`...), int64(p.every/time.Second), 10)
 	b = quote(append(b, `,"zone":`...), p.zone)
+	b = p.saveNear(b)
 	return p.H.ConfigSet(append(b, '}'))
 }
 
 // Tick: a reading when one is due, told to her world.
 func (p *Plugin) Tick(now time.Time) {
+	p.nearTick(now)
 	if now.Before(p.due) {
 		return
 	}
@@ -251,6 +257,7 @@ func (p *Plugin) state(b []byte) []byte {
 	if p.missing != "" {
 		b = quote(append(b, `,"missing":`...), p.missing)
 	}
+	b = p.nearCard(b)
 	return append(b, '}')
 }
 
@@ -385,6 +392,9 @@ func (p *Plugin) UI(method, path string, body []byte) (int, []byte) {
 		p.due = time.Time{} // read and told with its new settings at its next tick
 		p.event()
 	default:
+		if code, body, handled := p.nearUI(path, body); handled {
+			return code, body
+		}
 		return 404, []byte("no " + path)
 	}
 	return 200, ok

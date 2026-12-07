@@ -22,6 +22,20 @@ type fake struct {
 	world   string // her world's refusal of home_event ("" it takes it)
 	clock   time.Time
 	setFail bool
+	near    string // the near facility's answer
+	nears   int    // how often it was asked
+}
+
+func (h *fake) QR(text string, out []byte) (int, error) {
+	return copy(out, "data:image/png;base64,UVI="), nil
+}
+
+func (h *fake) Near(out []byte) (int, error) {
+	h.nears++
+	if h.near == "" {
+		return copy(out, `{"sightings":[]}`), nil
+	}
+	return copy(out, h.near), nil
 }
 
 func (h *fake) JSON(doc []byte, path string, out []byte) (int, error) {
@@ -291,7 +305,7 @@ func TestSettingsRoundTrip(t *testing.T) {
 	if c, b := p.UI("POST", "/ui/settings", []byte(`{"limit":"70.5","every":"12","zone":"acpitz"}`)); c != 200 {
 		t.Fatalf("%d %s", c, b)
 	}
-	if string(h.config) != `{"limit":70.5,"every":12,"zone":"acpitz"}` {
+	if string(h.config) != `{"limit":70.5,"every":12,"zone":"acpitz","place":"nina","near_dbm":-75,"phones":[]}` {
 		t.Fatalf("kept %s", h.config)
 	}
 	q := started(t, h)
@@ -302,7 +316,7 @@ func TestSettingsRoundTrip(t *testing.T) {
 	if c, b := p.UI("POST", "/ui/settings", []byte(`{"limit":78,"every":60,"zone":""}`)); c != 200 {
 		t.Fatalf("%d %s", c, b)
 	}
-	if string(h.config) != `{"limit":78,"every":60,"zone":""}` {
+	if string(h.config) != `{"limit":78,"every":60,"zone":"","place":"nina","near_dbm":-75,"phones":[]}` {
 		t.Fatalf("kept %s", h.config)
 	}
 	p.Tick(t0.Add(time.Second)) // read again with its new settings at once
@@ -314,7 +328,7 @@ func TestSettingsRoundTrip(t *testing.T) {
 			t.Fatalf("%s: %d", bad, c)
 		}
 	}
-	if string(h.config) != `{"limit":78,"every":60,"zone":""}` {
+	if string(h.config) != `{"limit":78,"every":60,"zone":"","place":"nina","near_dbm":-75,"phones":[]}` {
 		t.Fatalf("refused settings kept: %s", h.config)
 	}
 	h.setFail = true
