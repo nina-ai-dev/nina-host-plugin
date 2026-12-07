@@ -54,3 +54,12 @@ GOOS=wasip1 GOARCH=wasm go build -buildmode=c-shared -o nina-host.wasm ./cmd/nin
 
 Tests: `go test ./...`. Its CI checks both builds and that fmt, reflect, os, encoding/json and net/http stay out of
 the module.
+
+## The owner's phone near
+
+A phone with Nina Pocket paired here is this place's owner (nina-live `docs/design/near-phone.md`). On the Settings
+card: a name, **Pair**, then scan the QR code with Nina Pocket (or paste its text). The phone advertises a code
+that changes every five minutes; the machine hears it through Nina's `near` facility (which gives this plugin only
+those advertisements, nothing of anybody else's) and the plugin tells her world `near` with the phone's name when it
+is heard at `near_dbm` (-75 by default) or stronger. What that approves is her rules' decision. No phone paired: the
+machine does not listen for one. A key is shown once, while pairing, and kept in the plugin's settings.

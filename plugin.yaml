@@ -4,8 +4,8 @@
 # Settings (the limit, the period, the sensor) and on her Home page (one line).
 name: host
 kind: endpoints                 # no Metis domain of its own: its readings are home events in her world, its tool her tasks'
-version: 0.1.0
-line: "this machine's temperature: how warm the computer Nina runs on is, against a limit you set (75 °C by default)"
+version: 0.2.0
+line: "this machine: how warm the computer Nina runs on is, against a limit you set (75 °C by default); and whether the owner's paired phone (Nina Pocket) is near it"
 module:                         # a WASM module in Nina's own process, on her contract (nina-live wasmplug/ABI.md): her
   wasm: nina-host.wasm          # host facility (the machine's thermal sensors), JSON, settings and log; its release
                                 # carries nina-host.wasm

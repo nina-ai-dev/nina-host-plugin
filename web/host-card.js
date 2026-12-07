@@ -19,6 +19,10 @@ class NinaHostCard extends Base {
       .z.over { background: rgba(180,40,30,.55); }
       ha-card.over .title { color: #f0a08a; } ha-card.over .sub b { color: #f0a08a; }
       .row input { width: 90px; flex: none; } .row select { flex: 1; } .row .u { opacity: .75; }
+      .phone .n { flex: 1; } .pairing { display: flex; flex-direction: column; align-items: center; gap: 6px; margin: 6px 0; }
+      .pairing[hidden] { display: none; }
+      .pairing img { width: 220px; height: 220px; image-rendering: pixelated; background: #fff; padding: 8px; border-radius: 8px; }
+      .pairing .ptext { word-break: break-all; font-size: .8em; opacity: .8; }
       .msg { min-height: 1.2em; } .err { color: #f0a08a; } h4 { margin: 10px 0 2px; font-weight: 600; font-size: .95em; }`;
   }
   setConfig(c) {
@@ -33,12 +37,21 @@ class NinaHostCard extends Base {
       <div class="row"><label>Sensor</label><select class="zone"></select></div>
       <div class="row"><button class="save">Save</button><button class="ghost read">Read now</button></div>
       <div class="note msg sm"></div>
-      <h4>Its sensors</h4><div class="zones"></div>` : `<div class="note msg sm"></div>`;
+      <h4>Its sensors</h4><div class="zones"></div>
+      <h4>The owner's phone</h4>
+      <div class="note">A phone with Nina Pocket paired here is this place's owner: while it is near, her rules may take
+        its owner's presence as their approval. Pair it here, then scan the code with Nina Pocket.</div>
+      <div class="zones phones"></div>
+      <div class="row"><label>Phone</label><input class="pname" maxlength="40" placeholder="whose phone"><button class="pair">Pair</button></div>
+      <div class="pairing" hidden><img class="qr" alt="pairing code"><div class="ptext"></div><button class="paired">Done</button></div>
+      <div class="note nmsg"></div>` : `<div class="note msg sm"></div>`;
     if (set) {
       const q = (x) => this.root.querySelector(x);
       q(".save").addEventListener("click", () => this.act("saving…", "/ui/settings",
         { limit: q(".limit").value.trim(), every: q(".every").value.trim(), zone: q(".zone").value }, () => (this.filled = false)));
       q(".read").addEventListener("click", () => this.act("reading…", "/ui/read"));
+      q(".pair").addEventListener("click", () => this.act("pairing…", "/ui/pair", { name: q(".pname").value.trim() }, () => (q(".pname").value = "")));
+      q(".paired").addEventListener("click", () => this.act("", "/ui/paired"));
     }
   }
   // on her Home page: one row (its head: the reading and its limit); on her Settings: the form and the sensors
@@ -53,8 +66,34 @@ class NinaHostCard extends Base {
   connectedCallback() {
     if (this.listening) return;
     this.listening = true;
-    stream().addEventListener("ev", (m) => { const e = JSON.parse(m.data); if (e.ev === "plugin" && e.plugin === "host" && e.event === "host_state") this.take(e); });
+    stream().addEventListener("ev", (m) => { const e = JSON.parse(m.data); if (e.ev === "plugin" && e.plugin === "host" && e.event === "host_state") this.take(e);
+      if (e.ev === "plugin" && e.plugin === "host" && e.event === "host_pairing") this.pairing(e); });
     call("/ui/state").then((r) => { if (r.error) this.root.querySelector(".sub").textContent = "the host plugin is not running: " + r.error; });
+  }
+  // a pairing being shown: its QR code for Nina Pocket to scan, and its text to paste; closed with Done
+  pairing(e) {
+    const box = this.root.querySelector(".pairing");
+    if (!box) return;
+    const d = e.data || e;
+    box.hidden = !d.text;
+    this.root.querySelector(".qr").src = d.qr || "";
+    this.root.querySelector(".qr").hidden = !d.qr;
+    this.root.querySelector(".ptext").textContent = d.text || "";
+  }
+  phones(st) {
+    const q = (x) => this.root.querySelector(x), box = q(".phones");
+    box.replaceChildren();
+    for (const ph of st.phones || []) {
+      const d = document.createElement("div");
+      d.className = "z phone";
+      const seen = ph.seen ? `heard ${hhmm(ph.seen)} (${ph.rssi} dBm)` : "not heard yet";
+      d.innerHTML = `<div class="n">${esc(ph.name)}</div><div class="t">${seen}</div><button class="ghost">Remove</button>`;
+      d.querySelector("button").addEventListener("click", () => this.act("removing…", "/ui/unpair", { name: ph.name }));
+      box.append(d);
+    }
+    if (!(st.phones || []).length) box.innerHTML = `<div class="note">no phone paired: the machine does not listen for one</div>`;
+    q(".nmsg").textContent = st.near_error ? "now: " + st.near_error : `near: heard at ${st.near_dbm} dBm or stronger · this place: ${st.place}`;
+    if (!st.pairing) this.pairing({});
   }
   take(st) {
     const q = (x) => this.root.querySelector(x), set = !!this.c.settings;
@@ -84,7 +123,8 @@ class NinaHostCard extends Base {
     }
     if (!this.filled) { q(".limit").value = st.limit; q(".every").value = st.every; this.filled = true; }
     if (st.missing) { q(".sm").classList.add("err"); q(".sm").textContent = `no sensor "${st.missing}" on this machine now: the warmest is told instead`; }
-    const box = q(".zones"); box.replaceChildren();
+    this.phones(st);
+    const box = q(".zones:not(.phones)"); box.replaceChildren();
     if (!(st.zones || []).length) { box.innerHTML = `<div class="note">${esc(st.error || "none read yet")}</div>`; return; }
     for (const z of st.zones) {
       const d = document.createElement("div");

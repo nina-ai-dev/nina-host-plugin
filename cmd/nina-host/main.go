@@ -106,6 +106,12 @@ func hostJSON(docP, docN, pathP, pathN, outP, outCap uint32) int32
 //go:wasmimport nina host
 func hostHost(qP, qN, outP, outCap uint32) int32
 
+//go:wasmimport nina near
+func hostNear(qP, qN, outP, outCap uint32) int32
+
+//go:wasmimport nina qr
+func hostQR(tP, tN, outP, outCap uint32) int32
+
 //go:wasmimport nina config_get
 func hostConfigGet(outP, outCap uint32) int32
 
@@ -140,6 +146,17 @@ func (host) JSON(doc []byte, path string, o []byte) (int, error) {
 func (host) Machine(q string, o []byte) (int, error) {
 	n := hostHost(sptr(q), uint32(len(q)), ptr(o), n32(o))
 	runtime.KeepAlive(q)
+	return result(n, o)
+}
+
+func (host) Near(o []byte) (int, error) {
+	const q = "sightings"
+	return result(hostNear(sptr(q), uint32(len(q)), ptr(o), n32(o)), o)
+}
+
+func (host) QR(t string, o []byte) (int, error) {
+	n := hostQR(sptr(t), uint32(len(t)), ptr(o), n32(o))
+	runtime.KeepAlive(t)
 	return result(n, o)
 }
 
