@@ -246,7 +246,7 @@ func TestTheHomeEventIsExactlyHers(t *testing.T) {
 	p := started(t, h)
 	p.Tick(t0)
 	ev := h.events()
-	want := `{"event":{"kind":"machine","value":"72.5","ref":"coretemp Package id 0","limit":75}}`
+	want := `{"event":{"kind":"machine","value":"72.5","ref":"coretemp Package id 0","limit":75,"stop":85}}`
 	if len(ev) != 1 || ev[0] != want {
 		t.Fatalf("told %q, want %s", ev, want)
 	}
@@ -254,13 +254,13 @@ func TestTheHomeEventIsExactlyHers(t *testing.T) {
 	h.config = []byte(`{"limit":72.5,"every":30,"zone":""}`)
 	p = started(t, h)
 	p.Tick(t0)
-	if ev := h.events(); len(ev) != 1 || ev[0] != `{"event":{"kind":"machine","value":"64.1","ref":"cpu-thermal","limit":72.5}}` {
+	if ev := h.events(); len(ev) != 1 || ev[0] != `{"event":{"kind":"machine","value":"64.1","ref":"cpu-thermal","limit":72.5,"stop":85}}` {
 		t.Fatalf("told %q", ev)
 	}
 	// a name with a quote stays JSON
 	h.answer = `{"celsius":40,"zones":[{"name":"a \"b\"","celsius":40}]}`
 	p.Tick(t0.Add(time.Minute))
-	if ev := h.events(); len(ev) != 1 || ev[0] != `{"event":{"kind":"machine","value":"40.0","ref":"a \"b\"","limit":72.5}}` {
+	if ev := h.events(); len(ev) != 1 || ev[0] != `{"event":{"kind":"machine","value":"40.0","ref":"a \"b\"","limit":72.5,"stop":85}}` {
 		t.Fatalf("told %q", ev)
 	}
 }
@@ -274,7 +274,7 @@ func TestItReadsEveryPeriod(t *testing.T) {
 		p.Tick(t0.Add(time.Duration(s) * time.Second))
 		n += len(h.events())
 	}
-	if n != 4 || h.asked != 4 {
+	if n != 4 || h.asked < 90 { // asked each second (its smoothing window), told each period
 		t.Fatalf("%d readings told, %d asked in 95 s at the default 30 s", n, h.asked)
 	}
 	if c, _ := p.UI("POST", "/ui/read", nil); c != 200 {
@@ -305,7 +305,7 @@ func TestSettingsRoundTrip(t *testing.T) {
 	if c, b := p.UI("POST", "/ui/settings", []byte(`{"limit":"70.5","every":"12","zone":"acpitz"}`)); c != 200 {
 		t.Fatalf("%d %s", c, b)
 	}
-	if string(h.config) != `{"limit":70.5,"every":12,"zone":"acpitz","place":"nina","near_dbm":-75,"phones":[]}` {
+	if string(h.config) != `{"limit":70.5,"stop":85,"every":12,"zone":"acpitz","place":"nina","near_dbm":-75,"phones":[]}` {
 		t.Fatalf("kept %s", h.config)
 	}
 	q := started(t, h)
@@ -316,19 +316,19 @@ func TestSettingsRoundTrip(t *testing.T) {
 	if c, b := p.UI("POST", "/ui/settings", []byte(`{"limit":78,"every":60,"zone":""}`)); c != 200 {
 		t.Fatalf("%d %s", c, b)
 	}
-	if string(h.config) != `{"limit":78,"every":60,"zone":"","place":"nina","near_dbm":-75,"phones":[]}` {
+	if string(h.config) != `{"limit":78,"stop":85,"every":60,"zone":"","place":"nina","near_dbm":-75,"phones":[]}` {
 		t.Fatalf("kept %s", h.config)
 	}
 	p.Tick(t0.Add(time.Second)) // read again with its new settings at once
 	if ev := h.events(); len(ev) != 1 || !strings.Contains(ev[0], `"limit":78`) || !strings.Contains(ev[0], "coretemp") {
 		t.Fatalf("after its settings: %q", ev)
 	}
-	for _, bad := range []string{`{"limit":5}`, `{"limit":"hot"}`, `{"every":4}`, `{"every":"often"}`, `{"zone":"gpu"}`} {
+	for _, bad := range []string{`{"limit":5}`, `{"limit":"hot"}`, `{"stop":70}`, `{"limit":90}`, `{"stop":200}`, `{"every":4}`, `{"every":"often"}`, `{"zone":"gpu"}`} {
 		if c, _ := p.UI("POST", "/ui/settings", []byte(bad)); c != 400 {
 			t.Fatalf("%s: %d", bad, c)
 		}
 	}
-	if string(h.config) != `{"limit":78,"every":60,"zone":"","place":"nina","near_dbm":-75,"phones":[]}` {
+	if string(h.config) != `{"limit":78,"stop":85,"every":60,"zone":"","place":"nina","near_dbm":-75,"phones":[]}` {
 		t.Fatalf("refused settings kept: %s", h.config)
 	}
 	h.setFail = true
@@ -385,12 +385,13 @@ func TestItsToolSaysTheTemperatureAndTheLimit(t *testing.T) {
 	h := &fake{answer: pi}
 	p := started(t, h)
 	s, err := p.Tool("host_temperature", []byte(`{}`))
-	if err != nil || !strings.Contains(s, "61.2 °C (cpu-thermal)") || !strings.Contains(s, "limit 75 °C, 13.8 °C under it") {
+	if err != nil || !strings.Contains(s, "61.2 °C (cpu-thermal, averaged over 5 s)") || !strings.Contains(s, "she warns at 75 °C and the machine stops her at 85 °C, 13.8 °C under the warning") {
 		t.Fatalf("%q %v", s, err)
 	}
 	h.answer = `{"celsius":81.04,"zones":[{"name":"cpu-thermal","celsius":81.04},{"name":"gpu","celsius":60}]}`
+	p = started(t, h) // a fresh window: the reading is 81.04 alone
 	s, _ = p.Tool("host_temperature", nil)
-	if !strings.Contains(s, "81.0 °C (cpu-thermal, the warmest of its 2 sensors)") || !strings.Contains(s, "at or over it by 6.0 °C") || !strings.Contains(s, "gpu 60.0 °C") {
+	if !strings.Contains(s, "81.0 °C (cpu-thermal, the warmest of its 2 sensors, averaged over 5 s)") || !strings.Contains(s, "at or over the warning by 6.0 °C") || !strings.Contains(s, "gpu 60.0 °C") {
 		t.Fatalf("%q", s)
 	}
 	if len(h.events()) != 0 {
@@ -474,3 +475,69 @@ func (z *zeroHost) JSON(doc []byte, path string, out []byte) (int, error) {
 }
 
 func (z *zeroHost) Tell(string, []byte) error { z.told++; return nil }
+
+// A PC's core sensor spikes to 100 °C for a second (the maintainer, 2026-12-08): averaged over its 5 s window the
+// reading stays under the warning, nothing is told early; a heat that lasts crosses the warning within the window
+// and is told at once (not at the next period), and again when it reaches the stop temperature.
+func TestASpikeIsSmoothedAndALastingHeatToldAtOnce(t *testing.T) {
+	cool := `{"zones":[{"name":"Package id 0","celsius":60},{"name":"Core 3","celsius":62}]}`
+	h := &fake{answer: cool}
+	p := started(t, h)
+	for s := 0; s < 5; s++ {
+		p.Tick(t0.Add(time.Duration(s) * time.Second))
+	}
+	if ev := h.events(); len(ev) != 1 {
+		t.Fatalf("first reading: told %q", ev)
+	}
+	h.answer = `{"zones":[{"name":"Package id 0","celsius":61},{"name":"Core 3","celsius":100}]}` // one second of 100
+	p.Tick(t0.Add(5 * time.Second))
+	if z, _ := p.Reading(); z.Celsius >= p.Limit() {
+		t.Fatalf("the spike moved the reading to %v", z.Celsius)
+	}
+	h.answer = cool
+	for s := 6; s < 10; s++ {
+		p.Tick(t0.Add(time.Duration(s) * time.Second))
+	}
+	if ev := h.events(); len(ev) != 0 {
+		t.Fatalf("a one-second spike was told: %q", ev)
+	}
+	h.answer = `{"zones":[{"name":"Package id 0","celsius":80},{"name":"Core 3","celsius":80}]}` // lasting heat
+	told := -1
+	for s := 10; s < 16; s++ {
+		p.Tick(t0.Add(time.Duration(s) * time.Second))
+		if ev := h.events(); len(ev) == 1 && told < 0 {
+			told = s
+		}
+	}
+	if told < 0 || told > 14 {
+		t.Fatalf("a lasting 80 °C told at second %d (want within the 5 s window)", told)
+	}
+	h.answer = `{"zones":[{"name":"Package id 0","celsius":90},{"name":"Core 3","celsius":90}]}`
+	n := 0
+	for s := 16; s < 22; s++ {
+		p.Tick(t0.Add(time.Duration(s) * time.Second))
+		n += len(h.events())
+	}
+	if n != 1 || p.bandNow() != 2 {
+		t.Fatalf("reaching its stop temperature: told %d, band %d", n, p.bandNow())
+	}
+	if st := h.lastState(t); st["stopping"] != true || st["stop"] != 85.0 || st["window"] != 5.0 {
+		t.Fatalf("its card: %v", st)
+	}
+}
+
+// Its stop temperature: kept above its warn temperature (a setting that would put it under is refused; a kept one
+// under it is raised).
+func TestItsStopTemperatureStaysAboveItsWarning(t *testing.T) {
+	h := &fake{answer: pi, config: []byte(`{"limit":80,"stop":78}`)}
+	p := started(t, h)
+	if p.Stop() <= p.Limit() {
+		t.Fatalf("warn %v stop %v", p.Limit(), p.Stop())
+	}
+	if c, _ := p.UI("POST", "/ui/settings", []byte(`{"limit":70,"stop":82}`)); c != 200 || p.Stop() != 82 || p.Limit() != 70 {
+		t.Fatalf("%d warn %v stop %v", c, p.Limit(), p.Stop())
+	}
+	if c, _ := p.UI("POST", "/ui/settings", []byte(`{"stop":70}`)); c != 400 || p.Stop() != 82 {
+		t.Fatalf("%d stop %v", c, p.Stop())
+	}
+}

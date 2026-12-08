@@ -4,16 +4,20 @@
 //
 // On Nina's plugin contract (nina-live wasmplug/ABI.md), driven by her calls and no goroutines of its own:
 //
-//   - Tick, every second: every `every` seconds (30 by default) the machine's temperature asked of her, the zone
-//     chosen (the person's, else the warmest), and told to her world as a home event:
-//     {"event":{"kind":"machine","value":"64.1","ref":"cpu-thermal","limit":75}} (she adds the time); its card's
-//     state on her screens (plugin_event host_state);
+//   - Tick, every second: the machine's temperature asked of her and each sensor smoothed over the last Window
+//     seconds (a PC's core sensors spike to 100 °C for a moment: the maintainer, 2026-12-08); every `every` seconds
+//     (30 by default), and at once when the reading crosses its warn or stop temperature, the zone chosen (the
+//     person's, else the warmest) told to her world as a home event:
+//     {"event":{"kind":"machine","value":"64.1","ref":"cpu-thermal","limit":75,"stop":85}} (she adds the time;
+//     limit: where her rules warn; stop: where the machine's guard stops her, thermal-guard.sh reading it from
+//     these settings); its card's state on her screens (plugin_event host_state);
 //   - Tool: host_temperature for her tasks (how warm the machine is, and its limit), and her home's own
 //     (nina_home_discover: no device for her home's map; nina_home_wire: it brings nothing; nina_home_do: nothing
 //     to command);
 //   - UI: its card's calls (/ui/state, /ui/settings, /ui/read).
 //
-// Its settings are Nina's to keep (config_get, config_set): {"limit":75,"every":30,"zone":""}.
+// Its settings are Nina's to keep (config_get, config_set): {"limit":75,"stop":85,"every":30,"zone":""}; limit is
+// the warn temperature (its old name kept), stop above it.
 package plugin
 
 import (
@@ -24,8 +28,12 @@ import (
 )
 
 const (
-	// DefaultLimit: a Raspberry Pi 4 slows itself down at 80 °C; 75 warns before it does.
+	// DefaultLimit (warn): a Raspberry Pi 4 slows itself down at 80 °C; 75 warns before it does.
 	DefaultLimit = 75.0
+	// DefaultStop: where the machine's guard stops her (pero's, 2026-12-08: 85, the Pi 4's hard cap).
+	DefaultStop = 85.0
+	// Window: the seconds (one reading a tick) each sensor's reading is averaged over.
+	Window = 5
 	// DefaultEvery: seconds between readings.
 	DefaultEvery = 30
 	// MinEvery: the shortest period the person may set.
@@ -45,12 +53,17 @@ type Zone struct {
 type Plugin struct {
 	H Host
 
-	limit float64       // °C
+	limit float64       // °C: where her rules warn
+	stop  float64       // °C: where the machine's guard stops her (above limit)
 	every time.Duration // between readings
 	zone  string        // the person's choice of sensor ("" the warmest)
 
-	zones   [maxZones]Zone // the last answer's sensors
+	zones   [maxZones]Zone // the last answer's sensors, each smoothed over its last Window readings
 	nz      int
+	hist    [maxZones][Window]float64 // each sensor's last readings, a ring at hpos
+	hn      [maxZones]int             // how many of them are its own (a sensor new at its place starts again)
+	hpos    int
+	band    int       // the chosen reading's band told last: 0 under its warn, 1 warn, 2 stop; -1 none yet
 	pick    int       // the zone told (an index into zones; -1 none yet)
 	at      time.Time // when they were read
 	due     time.Time // the next reading (zero: at the next tick)
@@ -74,7 +87,7 @@ func init() {
 
 // Start reads its settings (none: the defaults); its first reading at its first tick.
 func (p *Plugin) Start() error {
-	p.limit, p.every, p.zone, p.pick = DefaultLimit, DefaultEvery*time.Second, "", -1
+	p.limit, p.stop, p.every, p.zone, p.pick, p.band = DefaultLimit, DefaultStop, DefaultEvery*time.Second, "", -1, -1
 	p.startNear(nil)
 	n, err := p.H.ConfigGet(cfgBuf[:])
 	if err != nil || n == 0 {
@@ -84,6 +97,12 @@ func (p *Plugin) Start() error {
 	p.startNear(b)
 	if v, ok := number(p.H, b, "limit"); ok && v >= MinLimit && v <= MaxLimit {
 		p.limit = v
+	}
+	if v, ok := number(p.H, b, "stop"); ok && v >= MinLimit && v <= MaxLimit {
+		p.stop = v
+	}
+	if p.stop <= p.limit { // kept above its warn
+		p.stop = min(max(DefaultStop, p.limit+5), MaxLimit)
 	}
 	if v, ok := number(p.H, b, "every"); ok {
 		p.every = time.Duration(max(int(v), MinEvery)) * time.Second
@@ -96,6 +115,7 @@ func (p *Plugin) Start() error {
 
 // Limit, Every and ZoneSetting are its settings now.
 func (p *Plugin) Limit() float64        { return p.limit }
+func (p *Plugin) Stop() float64         { return p.stop }
 func (p *Plugin) Every() time.Duration  { return p.every }
 func (p *Plugin) ZoneSetting() string   { return p.zone }
 func (p *Plugin) Zones() []Zone         { return p.zones[:p.nz] }
@@ -109,23 +129,45 @@ func (p *Plugin) chosen() (z Zone, ok bool) {
 
 func (p *Plugin) save() error {
 	b := plain(append(cfgBuf[:0], `{"limit":`...), p.limit)
+	b = plain(append(b, `,"stop":`...), p.stop)
 	b = strconv.AppendInt(append(b, `,"every":`...), int64(p.every/time.Second), 10)
 	b = quote(append(b, `,"zone":`...), p.zone)
 	b = p.saveNear(b)
 	return p.H.ConfigSet(append(b, '}'))
 }
 
-// Tick: a reading when one is due, told to her world.
+// Tick: a reading each second into each sensor's window; told to her world (and her screens) when one is due or
+// the smoothed reading has crossed its warn or stop temperature.
 func (p *Plugin) Tick(now time.Time) {
 	p.nearTick(now)
-	if now.Before(p.due) {
+	if p.refused != "" && now.Before(p.due) { // refused: asked again at its period, not each second
+		return
+	}
+	read := p.measure(now)
+	band := p.bandNow()
+	if now.Before(p.due) && band == p.band {
 		return
 	}
 	p.due = now.Add(p.every)
-	if p.measure(now) {
+	if read {
+		p.band = band
 		p.tellWorld()
 	}
 	p.event()
+}
+
+// bandNow: the chosen (smoothed) reading against its warn and stop temperatures (-1: no reading).
+func (p *Plugin) bandNow() int {
+	z, ok := p.chosen()
+	switch {
+	case !ok:
+		return -1
+	case z.Celsius >= p.stop:
+		return 2
+	case z.Celsius >= p.limit:
+		return 1
+	}
+	return 0
 }
 
 // measure asks her the machine's temperature and chooses its zone; false when she refused (logged once, until she
@@ -163,8 +205,9 @@ func (p *Plugin) read() error {
 		name := value(p.H, doc, namePath[i])
 		if string(name) != p.zones[nz].Name {
 			p.zones[nz].Name = string(name)
+			p.hn[nz] = 0 // another sensor at this place: its window starts again
 		}
-		p.zones[nz].Celsius = v
+		p.zones[nz].Celsius = p.smooth(nz, v)
 		nz++
 	}
 	if nz == 0 { // no zones: its warmest alone, if it says one
@@ -175,11 +218,25 @@ func (p *Plugin) read() error {
 		}
 		if p.zones[0].Name != "machine" {
 			p.zones[0].Name = "machine"
+			p.hn[0] = 0
 		}
-		p.zones[0].Celsius, nz = v, 1
+		p.zones[0].Celsius, nz = p.smooth(0, v), 1
 	}
 	p.nz = nz
+	p.hpos = (p.hpos + 1) % Window
 	return nil
+}
+
+// smooth keeps reading v of sensor i in its window and answers the window's mean: a moment's spike (a PC's core at
+// 100 °C for a second) moves it by a fifth, a lasting heat by all of it within Window seconds.
+func (p *Plugin) smooth(i int, v float64) float64 {
+	p.hist[i][p.hpos] = v
+	p.hn[i] = min(p.hn[i]+1, Window)
+	sum := 0.0
+	for k := range p.hn[i] {
+		sum += p.hist[i][(p.hpos-k+Window)%Window]
+	}
+	return sum / float64(p.hn[i])
 }
 
 // choose: the person's zone when the machine shows it, else the warmest (the safe side: no zone is warmer).
@@ -213,6 +270,7 @@ func (p *Plugin) HomeEvent() []byte {
 	b := tenth(append(tellBuf[:0], `{"event":{"kind":"machine","value":"`...), z.Celsius)
 	b = quote(append(b, `","ref":`...), z.Name)
 	b = plain(append(b, `,"limit":`...), p.limit)
+	b = plain(append(b, `,"stop":`...), p.stop)
 	return append(b, `}}`...)
 }
 
@@ -234,12 +292,15 @@ func (p *Plugin) State() []byte { return p.state(tellBuf[:0]) }
 
 func (p *Plugin) state(b []byte) []byte {
 	b = plain(append(b, `{"limit":`...), p.limit)
+	b = plain(append(b, `,"stop":`...), p.stop)
 	b = strconv.AppendInt(append(b, `,"every":`...), int64(p.every/time.Second), 10)
+	b = strconv.AppendInt(append(b, `,"window":`...), Window, 10)
 	b = quote(append(b, `,"setting":`...), p.zone)
 	if z, ok := p.chosen(); ok {
 		b = tenth(append(b, `,"celsius":`...), z.Celsius)
 		b = quote(append(b, `,"zone":`...), z.Name)
 		b = strconv.AppendBool(append(b, `,"over":`...), z.Celsius >= p.limit)
+		b = strconv.AppendBool(append(b, `,"stopping":`...), z.Celsius >= p.stop)
 		b = strconv.AppendInt(append(b, `,"at":`...), p.at.Unix(), 10)
 	}
 	b = append(b, `,"zones":[`...)
@@ -310,17 +371,21 @@ func (p *Plugin) words() (string, error) {
 		b = strconv.AppendInt(b, int64(p.nz), 10)
 		b = append(b, " sensors"...)
 	}
-	b = append(b, "); its limit "...)
+	b = append(b, ", averaged over "...)
+	b = strconv.AppendInt(b, Window, 10)
+	b = append(b, " s); she warns at "...)
 	b = plain(b, p.limit)
+	b = append(b, " °C and the machine stops her at "...)
+	b = plain(b, p.stop)
 	b = append(b, " °C"...)
 	if d := z.Celsius - p.limit; d >= 0 {
-		b = append(b, ": at or over it by "...)
+		b = append(b, ": at or over the warning by "...)
 		b = tenth(b, d)
 		b = append(b, " °C (a Raspberry Pi slows itself down at 80 °C)"...)
 	} else {
 		b = append(b, ", "...)
 		b = tenth(b, -d)
-		b = append(b, " °C under it"...)
+		b = append(b, " °C under the warning"...)
 	}
 	b = append(b, '.')
 	if !fresh {
@@ -362,13 +427,23 @@ func (p *Plugin) UI(method, path string, body []byte) (int, []byte) {
 	case "/ui/read":
 		p.due = time.Time{} // its next tick
 	case "/ui/settings":
-		limit, every, zone := p.limit, p.every, p.zone
+		limit, stop, every, zone := p.limit, p.stop, p.every, p.zone
 		if v := value(p.H, body, "limit"); len(v) > 0 {
 			f, err := strconv.ParseFloat(strings.TrimSpace(string(v)), 64)
 			if err != nil || f < MinLimit || f > MaxLimit {
-				return 400, []byte("its limit: a temperature from 30 to 120 °C")
+				return 400, []byte("its warn temperature: from 30 to 120 °C")
 			}
 			limit = f
+		}
+		if v := value(p.H, body, "stop"); len(v) > 0 {
+			f, err := strconv.ParseFloat(strings.TrimSpace(string(v)), 64)
+			if err != nil || f < MinLimit || f > MaxLimit {
+				return 400, []byte("its stop temperature: from 30 to 120 °C")
+			}
+			stop = f
+		}
+		if stop <= limit {
+			return 400, []byte("its stop temperature must be above its warn temperature")
 		}
 		if v := value(p.H, body, "every"); len(v) > 0 {
 			s, err := strconv.Atoi(strings.TrimSpace(string(v)))
@@ -383,10 +458,10 @@ func (p *Plugin) UI(method, path string, body []byte) (int, []byte) {
 				return 400, []byte("no sensor " + strconv.Quote(zone) + " on this machine")
 			}
 		}
-		wasLimit, wasEvery, wasZone := p.limit, p.every, p.zone
-		p.limit, p.every, p.zone = limit, every, zone
+		wasLimit, wasStop, wasEvery, wasZone := p.limit, p.stop, p.every, p.zone
+		p.limit, p.stop, p.every, p.zone = limit, stop, every, zone
 		if err := p.save(); err != nil {
-			p.limit, p.every, p.zone = wasLimit, wasEvery, wasZone
+			p.limit, p.stop, p.every, p.zone = wasLimit, wasStop, wasEvery, wasZone
 			return 500, []byte(err.Error())
 		}
 		p.due = time.Time{} // read and told with its new settings at its next tick
