@@ -1,7 +1,7 @@
 # nina-host-plugin: the temperature of the machine Nina runs on (a Raspberry Pi 4 in an office, a PC), told to her world
 # so that her rules can warn the people around when it overheats. It measures and says the reading and the limit the
 # person set; whether to warn is her rules' decision, never the plugin's. A module in her process; its cards on her
-# Settings (the limit, the period, the sensor) and on her Home page (one line).
+# Settings (supervised or not, warn and stop, the period, the sensor); its reading a row of her own Sensors card.
 name: host
 kind: endpoints                 # no Metis domain of its own: its readings are home events in her world, its tool her tasks'
 version: 0.3.0

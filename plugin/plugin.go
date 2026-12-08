@@ -16,8 +16,11 @@
 //     to command);
 //   - UI: its card's calls (/ui/state, /ui/settings, /ui/read).
 //
-// Its settings are Nina's to keep (config_get, config_set): {"limit":75,"stop":85,"every":30,"zone":""}; limit is
-// the warn temperature (its old name kept), stop above it.
+// Its settings are Nina's to keep (config_get, config_set): {"supervise":false,"limit":75,"stop":85,"every":30,
+// "zone":""}; limit is the warn temperature (its old name kept), stop above it. Supervision is the person's choice
+// (the maintainer, 2026-12-08: a Raspberry Pi has no protection of its own and should be stopped before it smells; a
+// PC or a laptop protects itself, its cores reaching 100 °C under load): off, nothing is read each second nor told
+// to her world, and the machine's guard (thermal-guard.sh) stops nothing.
 package plugin
 
 import (
@@ -32,6 +35,8 @@ const (
 	DefaultLimit = 75.0
 	// DefaultStop: where the machine's guard stops her (pero's, 2026-12-08: 85, the Pi 4's hard cap).
 	DefaultStop = 85.0
+	// DefaultSupervise: off; the person turns it on where the machine has no protection of its own (a Pi).
+	DefaultSupervise = false
 	// Window: the seconds (one reading a tick) each sensor's reading is averaged over.
 	Window = 5
 	// DefaultEvery: seconds between readings.
@@ -53,10 +58,11 @@ type Zone struct {
 type Plugin struct {
 	H Host
 
-	limit float64       // °C: where her rules warn
-	stop  float64       // °C: where the machine's guard stops her (above limit)
-	every time.Duration // between readings
-	zone  string        // the person's choice of sensor ("" the warmest)
+	supervise bool          // the person's choice: read, told and guarded only when on
+	limit     float64       // °C: where her rules warn
+	stop      float64       // °C: where the machine's guard stops her (above limit)
+	every     time.Duration // between readings
+	zone      string        // the person's choice of sensor ("" the warmest)
 
 	zones   [maxZones]Zone // the last answer's sensors, each smoothed over its last Window readings
 	nz      int
@@ -87,7 +93,7 @@ func init() {
 
 // Start reads its settings (none: the defaults); its first reading at its first tick.
 func (p *Plugin) Start() error {
-	p.limit, p.stop, p.every, p.zone, p.pick, p.band = DefaultLimit, DefaultStop, DefaultEvery*time.Second, "", -1, -1
+	p.supervise, p.limit, p.stop, p.every, p.zone, p.pick, p.band = DefaultSupervise, DefaultLimit, DefaultStop, DefaultEvery*time.Second, "", -1, -1
 	p.startNear(nil)
 	n, err := p.H.ConfigGet(cfgBuf[:])
 	if err != nil || n == 0 {
@@ -95,6 +101,7 @@ func (p *Plugin) Start() error {
 	}
 	b := cfgBuf[:n]
 	p.startNear(b)
+	p.supervise = string(value(p.H, b, "supervise")) == "true"
 	if v, ok := number(p.H, b, "limit"); ok && v >= MinLimit && v <= MaxLimit {
 		p.limit = v
 	}
@@ -114,6 +121,7 @@ func (p *Plugin) Start() error {
 }
 
 // Limit, Every and ZoneSetting are its settings now.
+func (p *Plugin) Supervise() bool       { return p.supervise }
 func (p *Plugin) Limit() float64        { return p.limit }
 func (p *Plugin) Stop() float64         { return p.stop }
 func (p *Plugin) Every() time.Duration  { return p.every }
@@ -128,7 +136,8 @@ func (p *Plugin) chosen() (z Zone, ok bool) {
 }
 
 func (p *Plugin) save() error {
-	b := plain(append(cfgBuf[:0], `{"limit":`...), p.limit)
+	b := strconv.AppendBool(append(cfgBuf[:0], `{"supervise":`...), p.supervise)
+	b = plain(append(b, `,"limit":`...), p.limit)
 	b = plain(append(b, `,"stop":`...), p.stop)
 	b = strconv.AppendInt(append(b, `,"every":`...), int64(p.every/time.Second), 10)
 	b = quote(append(b, `,"zone":`...), p.zone)
@@ -140,6 +149,13 @@ func (p *Plugin) save() error {
 // the smoothed reading has crossed its warn or stop temperature.
 func (p *Plugin) Tick(now time.Time) {
 	p.nearTick(now)
+	if !p.supervise { // not watched: its card's state at its period (the phones), nothing read nor told
+		if !now.Before(p.due) {
+			p.due = now.Add(p.every)
+			p.event()
+		}
+		return
+	}
 	if p.refused != "" && now.Before(p.due) { // refused: asked again at its period, not each second
 		return
 	}
@@ -291,12 +307,13 @@ func (p *Plugin) tellWorld() {
 func (p *Plugin) State() []byte { return p.state(tellBuf[:0]) }
 
 func (p *Plugin) state(b []byte) []byte {
-	b = plain(append(b, `{"limit":`...), p.limit)
+	b = strconv.AppendBool(append(b, `{"supervise":`...), p.supervise)
+	b = plain(append(b, `,"limit":`...), p.limit)
 	b = plain(append(b, `,"stop":`...), p.stop)
 	b = strconv.AppendInt(append(b, `,"every":`...), int64(p.every/time.Second), 10)
 	b = strconv.AppendInt(append(b, `,"window":`...), Window, 10)
 	b = quote(append(b, `,"setting":`...), p.zone)
-	if z, ok := p.chosen(); ok {
+	if z, ok := p.chosen(); ok && p.supervise {
 		b = tenth(append(b, `,"celsius":`...), z.Celsius)
 		b = quote(append(b, `,"zone":`...), z.Name)
 		b = strconv.AppendBool(append(b, `,"over":`...), z.Celsius >= p.limit)
@@ -373,6 +390,10 @@ func (p *Plugin) words() (string, error) {
 	}
 	b = append(b, ", averaged over "...)
 	b = strconv.AppendInt(b, Window, 10)
+	if !p.supervise {
+		b = append(b, " s). Its temperature is not supervised (off on her Settings): she does not warn and the machine is not stopped."...)
+		return string(b), nil
+	}
 	b = append(b, " s); she warns at "...)
 	b = plain(b, p.limit)
 	b = append(b, " °C and the machine stops her at "...)
@@ -427,7 +448,17 @@ func (p *Plugin) UI(method, path string, body []byte) (int, []byte) {
 	case "/ui/read":
 		p.due = time.Time{} // its next tick
 	case "/ui/settings":
-		limit, stop, every, zone := p.limit, p.stop, p.every, p.zone
+		supervise, limit, stop, every, zone := p.supervise, p.limit, p.stop, p.every, p.zone
+		if v := value(p.H, body, "supervise"); len(v) > 0 {
+			switch strings.TrimSpace(string(v)) {
+			case "true", "on", "1":
+				supervise = true
+			case "false", "off", "0":
+				supervise = false
+			default:
+				return 400, []byte("supervise: true or false")
+			}
+		}
 		if v := value(p.H, body, "limit"); len(v) > 0 {
 			f, err := strconv.ParseFloat(strings.TrimSpace(string(v)), 64)
 			if err != nil || f < MinLimit || f > MaxLimit {
@@ -458,10 +489,10 @@ func (p *Plugin) UI(method, path string, body []byte) (int, []byte) {
 				return 400, []byte("no sensor " + strconv.Quote(zone) + " on this machine")
 			}
 		}
-		wasLimit, wasStop, wasEvery, wasZone := p.limit, p.stop, p.every, p.zone
-		p.limit, p.stop, p.every, p.zone = limit, stop, every, zone
+		wasSupervise, wasLimit, wasStop, wasEvery, wasZone := p.supervise, p.limit, p.stop, p.every, p.zone
+		p.supervise, p.limit, p.stop, p.every, p.zone = supervise, limit, stop, every, zone
 		if err := p.save(); err != nil {
-			p.limit, p.stop, p.every, p.zone = wasLimit, wasStop, wasEvery, wasZone
+			p.supervise, p.limit, p.stop, p.every, p.zone = wasSupervise, wasLimit, wasStop, wasEvery, wasZone
 			return 500, []byte(err.Error())
 		}
 		p.due = time.Time{} // read and told with its new settings at its next tick

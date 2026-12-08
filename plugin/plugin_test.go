@@ -180,6 +180,9 @@ func started(t *testing.T, h *fake) *Plugin {
 		h.clock = t0
 	}
 	p := &Plugin{H: h}
+	if h.config == nil { // supervised unless a test's settings say otherwise
+		h.config = []byte(`{"supervise":true}`)
+	}
 	if err := p.Start(); err != nil {
 		t.Fatal(err)
 	}
@@ -209,7 +212,7 @@ func TestItReadsTheMachinesZonesAndChoosesTheWarmest(t *testing.T) {
 // The person's zone, when the machine shows it (named in any case); a zone it no longer shows: the warmest, said
 // once in her log.
 func TestThePersonsZoneElseTheWarmest(t *testing.T) {
-	h := &fake{answer: pc, config: []byte(`{"limit":80,"every":30,"zone":"ACPItz"}`)}
+	h := &fake{answer: pc, config: []byte(`{"supervise":true,"limit":80,"every":30,"zone":"ACPItz"}`)}
 	p := started(t, h)
 	p.Tick(t0)
 	if z, _ := p.Reading(); z.Name != "acpitz" {
@@ -251,7 +254,7 @@ func TestTheHomeEventIsExactlyHers(t *testing.T) {
 		t.Fatalf("told %q, want %s", ev, want)
 	}
 	h.answer = `{"celsius":64.06,"zones":[{"name":"cpu-thermal","celsius":64.06}]}`
-	h.config = []byte(`{"limit":72.5,"every":30,"zone":""}`)
+	h.config = []byte(`{"supervise":true,"limit":72.5,"every":30,"zone":""}`)
 	p = started(t, h)
 	p.Tick(t0)
 	if ev := h.events(); len(ev) != 1 || ev[0] != `{"event":{"kind":"machine","value":"64.1","ref":"cpu-thermal","limit":72.5,"stop":85}}` {
@@ -305,7 +308,7 @@ func TestSettingsRoundTrip(t *testing.T) {
 	if c, b := p.UI("POST", "/ui/settings", []byte(`{"limit":"70.5","every":"12","zone":"acpitz"}`)); c != 200 {
 		t.Fatalf("%d %s", c, b)
 	}
-	if string(h.config) != `{"limit":70.5,"stop":85,"every":12,"zone":"acpitz","place":"nina","near_dbm":-75,"phones":[]}` {
+	if string(h.config) != `{"supervise":true,"limit":70.5,"stop":85,"every":12,"zone":"acpitz","place":"nina","near_dbm":-75,"phones":[]}` {
 		t.Fatalf("kept %s", h.config)
 	}
 	q := started(t, h)
@@ -316,7 +319,7 @@ func TestSettingsRoundTrip(t *testing.T) {
 	if c, b := p.UI("POST", "/ui/settings", []byte(`{"limit":78,"every":60,"zone":""}`)); c != 200 {
 		t.Fatalf("%d %s", c, b)
 	}
-	if string(h.config) != `{"limit":78,"stop":85,"every":60,"zone":"","place":"nina","near_dbm":-75,"phones":[]}` {
+	if string(h.config) != `{"supervise":true,"limit":78,"stop":85,"every":60,"zone":"","place":"nina","near_dbm":-75,"phones":[]}` {
 		t.Fatalf("kept %s", h.config)
 	}
 	p.Tick(t0.Add(time.Second)) // read again with its new settings at once
@@ -328,7 +331,7 @@ func TestSettingsRoundTrip(t *testing.T) {
 			t.Fatalf("%s: %d", bad, c)
 		}
 	}
-	if string(h.config) != `{"limit":78,"stop":85,"every":60,"zone":"","place":"nina","near_dbm":-75,"phones":[]}` {
+	if string(h.config) != `{"supervise":true,"limit":78,"stop":85,"every":60,"zone":"","place":"nina","near_dbm":-75,"phones":[]}` {
 		t.Fatalf("refused settings kept: %s", h.config)
 	}
 	h.setFail = true
@@ -539,5 +542,41 @@ func TestItsStopTemperatureStaysAboveItsWarning(t *testing.T) {
 	}
 	if c, _ := p.UI("POST", "/ui/settings", []byte(`{"stop":70}`)); c != 400 || p.Stop() != 82 {
 		t.Fatalf("%d stop %v", c, p.Stop())
+	}
+}
+
+// Supervision off (its default; the maintainer, 2026-12-08: a PC protects itself): nothing read each second, nothing
+// told to her world, no reading on its card; its tool still reads once when asked and says it is not supervised.
+// Turned on from its card: read and told at its next tick.
+func TestSupervisionIsOptional(t *testing.T) {
+	h := &fake{answer: pc, config: []byte(`{}`)}
+	p := started(t, h)
+	if p.Supervise() {
+		t.Fatal("supervised by default")
+	}
+	for s := 0; s < 65; s++ {
+		p.Tick(t0.Add(time.Duration(s) * time.Second))
+	}
+	if h.asked != 0 || len(h.events()) != 0 {
+		t.Fatalf("not supervised: asked %d, told her world", h.asked)
+	}
+	if st := h.lastState(t); st["supervise"] != false || st["celsius"] != nil {
+		t.Fatalf("its card: %v", st)
+	}
+	if s, err := p.Tool("host_temperature", nil); err != nil || !strings.Contains(s, "not supervised") || strings.Contains(s, "warns at") {
+		t.Fatalf("%q %v", s, err)
+	}
+	if c, b := p.UI("POST", "/ui/settings", []byte(`{"supervise":"true"}`)); c != 200 || !p.Supervise() {
+		t.Fatalf("%d %s", c, b)
+	}
+	if !strings.HasPrefix(string(h.config), `{"supervise":true,`) {
+		t.Fatalf("kept %s", h.config)
+	}
+	p.Tick(t0.Add(66 * time.Second))
+	if ev := h.events(); len(ev) != 1 {
+		t.Fatalf("supervised: told %q", ev)
+	}
+	if c, _ := p.UI("POST", "/ui/settings", []byte(`{"supervise":"maybe"}`)); c != 400 {
+		t.Fatal(c)
 	}
 }

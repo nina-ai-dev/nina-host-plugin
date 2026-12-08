@@ -25,7 +25,13 @@ chosen sensor the machine no longer shows: the warmest again, said once in her l
 machine's own guard reads it from these settings and stops her there), the period (30 s by default, 5 s at least), and the sensor (the warmest
 by default). Kept by Nina (config_get/config_set): `{"limit":75,"stop":85,"every":30,"zone":""}` (in her data folder, `plugins-data/host/config`).
 
-**Her Home page**: one line, "This machine: 64.1 °C (warns at 75 °C)", in a warning style at or over the warning.
+**Supervision is optional** (`supervise`, off by default; the maintainer, 2026-12-08): turn it on where the machine
+has no protection of its own (a Raspberry Pi, which should be stopped before it smells); a PC or a laptop protects
+itself, its cores reaching 100 °C under load. Off, nothing is read each second or told to her world, and the
+machine's guard (thermal-guard.sh) stops nothing.
+
+**Her Home page**: no card of its own. When supervised, the reading is a row of her own Sensors card (nina-live),
+beside her rooms' thermometers and ventilation, in a warning style at or over the warning.
 
 **Her tasks**: `host_temperature` (read only): the averaged temperature now, its sensor, where she warns and stops, how far under or over the warning,
 and the machine's other sensors.
