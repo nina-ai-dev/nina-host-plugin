@@ -1,9 +1,9 @@
 {
   "plugin": "host",
   "title": "This machine",
-  "_doc": "The host plugin's cards (nina-live docs/design/plugin-cards.md): its module web/host-card.js defines nina-host-card, on her Home page (one line: the machine's temperature and its limit, a warning style at or over it) and on her Settings (settings: true: the limit, the period, the sensor, and the sensors it sees). The card calls the plugin's module through her panel (plugin_call) and hears its host_state events.",
+  "_doc": "The host plugin's cards (nina-live docs/design/plugin-cards.md): its module web/host-card.js defines nina-host-card, on her Settings (settings: true: whether its temperature is supervised, the warn and stop temperatures, the period, the sensor, and the sensors it sees). No card of its own on her Home page (the maintainer, 2026-12-08): when supervised, its reading is a row of her own Sensors card (nina-ha-integration ha-ui nina-sensors-card.js, which hears host_state). The card calls the plugin's module through her panel (plugin_call) and hears its host_state events.",
   "modules": ["host-card.js"],
-  "home": [["nina-host-card", {}]],
+  "home": [],
   "pages": [],
   "settings": [["nina-host-card", {"settings": true}]],
   "tools": {"host_temperature": "home"}

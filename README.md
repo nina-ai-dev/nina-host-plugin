@@ -1,27 +1,39 @@
 # nina-host-plugin
 
 How warm the machine Nina runs on is: a Raspberry Pi 4 in a closed office, or a PC. Every half minute it reads the
-machine's temperature and tells her world, with the limit the person set, so that her rules can warn the people
-around when it overheats. **The decision to warn is not the plugin's**: it measures, and says the reading and its
+machine's temperature and tells her world, with the warn and stop temperatures the person set, so that her rules
+can warn the people around when it overheats. **The decision to warn is not the plugin's**: it measures, and says the reading and its
 limit; her rules decide.
 
-**What it tells her.** Every `every` seconds (30 by default) a home event into her world:
+**What it reads.** Each second, every sensor the machine shows, each averaged over its last 5 seconds: a PC's core
+sensors spike to 100 °C for a moment while the package stays calm, and a spike moves the average by a fifth of it; a
+heat that lasts moves it fully within 5 seconds.
+
+**What it tells her.** Every `every` seconds (30 by default), and at once when the reading crosses its warn or stop
+temperature, a home event into her world:
 
 ```json
-{"event":{"kind":"machine","value":"64.1","ref":"cpu-thermal","limit":75}}
+{"event":{"kind":"machine","value":"64.1","ref":"cpu-thermal","limit":75,"stop":85}}
 ```
 
-`value` is the chosen sensor's reading in °C with one decimal, `ref` that sensor's name, `limit` the person's limit
-in °C. Nina adds the time. The sensor is the warmest the machine shows, or the one the person chose on its card (a
+`value` is the chosen sensor's averaged reading in °C with one decimal, `ref` that sensor's name, `limit` where her
+rules warn, `stop` where the machine's guard stops her (both °C). Nina adds the time. The sensor is the warmest the machine shows, or the one the person chose on its card (a
 chosen sensor the machine no longer shows: the warmest again, said once in her log).
 
-**Settings** (her Settings, its card): the limit (75 °C by default: a Raspberry Pi 4 slows itself down at 80 °C; a PC's
-processor often runs warmer, so set it there), the period (30 s by default, 5 s at least), and the sensor (the warmest
-by default). Kept by Nina (config_get/config_set): `{"limit":75,"every":30,"zone":""}`.
+**Settings** (her Settings, its card): warn at (`limit`, 75 °C by default: a Raspberry Pi 4 slows itself down at
+80 °C; a PC's processor often runs warmer, so set it there), stop at (`stop`, 85 °C by default, above the warning: the
+machine's own guard reads it from these settings and stops her there), the period (30 s by default, 5 s at least), and the sensor (the warmest
+by default). Kept by Nina (config_get/config_set): `{"limit":75,"stop":85,"every":30,"zone":""}` (in her data folder, `plugins-data/host/config`).
 
-**Her Home page**: one line, "This machine: 64.1 °C (limit 75 °C)", in a warning style at or over the limit.
+**Supervision is optional** (`supervise`, off by default; the maintainer, 2026-12-08): turn it on where the machine
+has no protection of its own (a Raspberry Pi, which should be stopped before it smells); a PC or a laptop protects
+itself, its cores reaching 100 °C under load. Off, nothing is read each second or told to her world, and the
+machine's guard (thermal-guard.sh) stops nothing.
 
-**Her tasks**: `host_temperature` (read only): the temperature now, its sensor, the limit, how far under or over it,
+**Her Home page**: no card of its own. When supervised, the reading is a row of her own Sensors card (nina-live),
+beside her rooms' thermometers and ventilation, in a warning style at or over the warning.
+
+**Her tasks**: `host_temperature` (read only): the averaged temperature now, its sensor, where she warns and stops, how far under or over the warning,
 and the machine's other sensors.
 
 **Her home.** It is one of her home's providers (`home: true`; nina-live `app/homes.go`), so that its readings are

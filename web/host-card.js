@@ -30,9 +30,11 @@ class NinaHostCard extends Base {
     if (this.root) return;
     const set = !!this.c.settings;
     const el = this.frame("weather", 2, "mdi:thermometer-alert", "This machine",
-      set ? "how warm the machine Nina runs on is, and the limit her rules warn at" : "");
+      set ? "how warm the machine Nina runs on is (each sensor averaged over 5 s), where she warns and where the machine stops her" : "");
     el.innerHTML = set ? `
-      <div class="row"><label>Limit</label><input class="limit" type="number" min="30" max="120" step="0.5"><span class="u">°C (a Raspberry Pi 4 slows itself down at 80)</span></div>
+      <div class="row"><label>Supervise</label><input class="sup" type="checkbox"><span class="u">watch its temperature: for a machine with no protection of its own (a Raspberry Pi); a PC or laptop protects itself</span></div>
+      <div class="row"><label>Warn at</label><input class="limit" type="number" min="30" max="120" step="0.5"><span class="u">°C: she says so (a Raspberry Pi 4 slows itself down at 80)</span></div>
+      <div class="row"><label>Stop at</label><input class="stop" type="number" min="30" max="120" step="0.5"><span class="u">°C: the machine's guard stops her (above the warning)</span></div>
       <div class="row"><label>Every</label><input class="every" type="number" min="5" step="1"><span class="u">seconds between readings</span></div>
       <div class="row"><label>Sensor</label><select class="zone"></select></div>
       <div class="row"><button class="save">Save</button><button class="ghost read">Read now</button></div>
@@ -48,7 +50,7 @@ class NinaHostCard extends Base {
     if (set) {
       const q = (x) => this.root.querySelector(x);
       q(".save").addEventListener("click", () => this.act("saving…", "/ui/settings",
-        { limit: q(".limit").value.trim(), every: q(".every").value.trim(), zone: q(".zone").value }, () => (this.filled = false)));
+        { supervise: q(".sup").checked ? "true" : "false", limit: q(".limit").value.trim(), stop: q(".stop").value.trim(), every: q(".every").value.trim(), zone: q(".zone").value }, () => (this.filled = false)));
       q(".read").addEventListener("click", () => this.act("reading…", "/ui/read"));
       q(".pair").addEventListener("click", () => this.act("pairing…", "/ui/pair", { name: q(".pname").value.trim() }, () => (q(".pname").value = "")));
       q(".paired").addEventListener("click", () => this.act("", "/ui/paired"));
@@ -97,17 +99,17 @@ class NinaHostCard extends Base {
   }
   take(st) {
     const q = (x) => this.root.querySelector(x), set = !!this.c.settings;
-    const has = st.celsius != null, over = has && !!st.over;
+    const has = st.celsius != null, over = has && !!st.over, stopping = has && !!st.stopping;
     q("ha-card").classList.toggle("over", over);
     if (!set) { // her Home page: one line, its head
       q(".content").style.display = "none";
-      q(".title").textContent = has ? `This machine: ${deg(st.celsius)} (limit ${+st.limit} °C)` : "This machine";
+      q(".title").textContent = has ? `This machine: ${deg(st.celsius)} (warns at ${+st.limit} °C)` : "This machine";
       q(".sub").innerHTML = has
-        ? (over ? "<b>at or over its limit</b> · " : "") + `${esc(st.zone)}${st.at ? " · read " + hhmm(st.at) : ""}${st.error ? " · now: " + esc(st.error) : ""}`
+        ? (stopping ? "<b>at its stop temperature</b> · " : over ? "<b>at or over its warning</b> · " : "") + `${esc(st.zone)}${st.at ? " · read " + hhmm(st.at) : ""}${st.error ? " · now: " + esc(st.error) : ""}`
         : esc(st.error || "not read yet");
       return;
     }
-    q(".sub").innerHTML = has ? `${deg(st.celsius)} (${esc(st.zone)}), its limit ${+st.limit} °C${over ? " · <b>at or over it</b>" : ""}`
+    q(".sub").innerHTML = !st.supervise ? "its temperature is not supervised" : has ? `${deg(st.celsius)} (${esc(st.zone)}), warns at ${+st.limit} °C, stops at ${+st.stop} °C${stopping ? " · <b>at its stop temperature</b>" : over ? " · <b>at or over the warning</b>" : ""}`
       : esc(st.error || "not read yet");
     const sel = q(".zone");
     const zones = [...new Set((st.zones || []).map((z) => z.name))].sort();
@@ -121,7 +123,7 @@ class NinaHostCard extends Base {
         const o = document.createElement("option"); o.value = v; o.textContent = label; o.selected = v === keep; sel.append(o);
       }
     }
-    if (!this.filled) { q(".limit").value = st.limit; q(".every").value = st.every; this.filled = true; }
+    if (!this.filled) { q(".sup").checked = !!st.supervise; q(".limit").value = st.limit; q(".stop").value = st.stop; q(".every").value = st.every; this.filled = true; }
     if (st.missing) { q(".sm").classList.add("err"); q(".sm").textContent = `no sensor "${st.missing}" on this machine now: the warmest is told instead`; }
     this.phones(st);
     const box = q(".zones:not(.phones)"); box.replaceChildren();
