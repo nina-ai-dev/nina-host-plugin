@@ -563,6 +563,14 @@ func TestSupervisionIsOptional(t *testing.T) {
 	if st := h.lastState(t); st["supervise"] != false || st["celsius"] != nil {
 		t.Fatalf("its card: %v", st)
 	}
+	// Read now, not supervised: its sensors read once for its card (the user, 2026-12-09: on the Pi it did nothing),
+	// still nothing told to her world and no headline reading
+	if c, _ := p.UI("POST", "/ui/read", nil); c != 200 || h.asked != 1 || len(h.events()) != 0 {
+		t.Fatalf("read now, not supervised: %d, asked %d", c, h.asked)
+	}
+	if st := h.lastState(t); st["celsius"] != nil || len(st["zones"].([]any)) != 3 {
+		t.Fatalf("its card after read now: %v", st)
+	}
 	if s, err := p.Tool("host_temperature", nil); err != nil || !strings.Contains(s, "not supervised") || strings.Contains(s, "warns at") {
 		t.Fatalf("%q %v", s, err)
 	}

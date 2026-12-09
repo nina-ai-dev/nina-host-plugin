@@ -446,6 +446,11 @@ func (p *Plugin) UI(method, path string, body []byte) (int, []byte) {
 	case "/ui/state":
 		p.event()
 	case "/ui/read":
+		if !p.supervise { // not watched: read once for its card now (its sensors), nothing told to her world
+			p.measure(p.H.Now())
+			p.event()
+			break
+		}
 		p.due = time.Time{} // its next tick
 	case "/ui/settings":
 		supervise, limit, stop, every, zone := p.supervise, p.limit, p.stop, p.every, p.zone
