@@ -1,0 +1,8 @@
+# This machine tied to Nina's ontology (nina-narratives methodology/ONTOLOGY-FIRST.md; checked by ontology/providers.py).
+ontology: nina_ontology
+entities:
+  machine: {class: device}
+tools:
+  host_temperature: read
+readings:
+  temperature: {of: overheating}   # the machine's own warmth against where she warns: a hazard's sign, no room's quality
