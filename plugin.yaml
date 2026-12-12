@@ -4,6 +4,7 @@
 # Settings (supervised or not, warn and stop, the period, the sensor); its reading a row of her own Sensors card.
 name: host
 kind: endpoints                 # no Metis domain of its own: its readings are home events in her world, its tool her tasks'
+category: management/machines
 version: 0.3.2
 line: "this machine: how warm the computer Nina runs on is, each sensor averaged over 5 s, against where you set her to warn (75 °C by default) and where the machine stops her (85 °C); and whether the owner's paired phone (Nina Pocket) is near it"
 module:                         # a WASM module in Nina's own process, on her contract (nina-live wasmplug/ABI.md): her
