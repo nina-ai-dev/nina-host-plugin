@@ -1,0 +1,14 @@
+% nina-host-plugin in her ontology's terms (nina-live skills/nina/plugin-writing 4d): its port, checked by the compiler
+% against her classes; port.rows is generated from it by `metisc --rows` (nina-narratives ontology/ports.py --write).
+% This machine: its one tool reads its own warmth, and that warmth is a sign of her overheating hazard, never a
+% room's quality.
+catalog host_port 1.
+include "ontology/port/terms.llp".
+
+type host_own < own {host_temperature}.           % tools: host_temperature: read
+
+type host_notion < notion {machine}.              % entities: machine: {class: device}
+stands_for(machine, broad, device).
+
+type host_sensor < sensor {temperature}.          % readings: temperature: {of: overheating}
+signs(temperature, overheating).
