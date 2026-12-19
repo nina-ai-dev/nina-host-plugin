@@ -26,6 +26,7 @@ module:                         # a WASM module in Nina's own process, on her co
       description: "Nina's own: a rule's command to one of its devices (it has none: always refused)"
       input_schema: {type: object, properties: {kind: {type: string}, role: {type: string}, op: {type: string}, entity: {type: string}}}
     - name: host_temperature
+      read: true          # her voice's own read, no task (nina-live app/pluginreads.go)
       description: "How warm the machine Nina runs on is now (its warmest sensor, or the one the person chose, in °C), averaged over 5 s, where she warns and where the machine stops her, and how far under or over the warning; its other sensors too. Read only."
       input_schema: {type: object, properties: {}}
 web: web/cards.json             # nina-host-card: Settings (settings: true) and Home
